@@ -1,12 +1,53 @@
-# Phản tư (reflection) Day 22
+# Phản tư Day 22 — Lê Anh Quân
 
-| Câu hỏi | Trả lời |
-|---|---|
-| 1 · Với p̂ = 0,95 và G = 8, xác suất một nhóm là zero-std bằng bao nhiêu, và gradient của nhóm đó bằng bao nhiêu khi beta = 0 (không có KL penalty)? So với `frac_reward_zero_std` khi có log từ run GPU. | _(điền)_ |
-| 2 · Điểm tăng chủ yếu nhờ đúng format hay nhờ tính đúng hơn? Tính accuracy chỉ trên các completion đạt format C1, tức P(đúng | đạt C1), và trích kết quả nếu có run GPU. | _(điền)_ |
-| 3 · Vì sao xếp hạng checkpoint theo pass@1 và theo pass@4 có thể khác nhau? Liên hệ entropy và bảng checkpoint khi có run GPU. | _(điền)_ |
-| 4 · CI 95% DAPO − GRPO chứa 0 hay không khi có run? Xấp xỉ sai số chuẩn (standard error) với 200 bài và nêu giả định để ước lượng cỡ mẫu cho 3 điểm phần trăm. | _(điền)_ |
-| 5 · Dữ liệu, loss, clip, mask và reward cùng đổi. Có thể kết luận đến đâu và phép đối chứng kế tiếp trên dev là gì? | _(điền)_ |
-| 6 · Nếu dùng verifier yếu để chấm reward khi train, metric nào báo động? Vì sao reward train tăng chưa đủ để kết luận? | _(điền)_ |
-| 7 · Với tác vụ thực tế nào nên chọn RLVR, SFT hoặc DPO? Nêu tín hiệu có thể thu, theo slide 92 bài giảng Day 22. | _(điền)_ |
-| Khai báo AI · Công cụ, phần việc đã dùng, cách kiểm lại hoặc ghi không dùng | _(điền)_ |
+Các câu trả lời dưới đây trình bày cơ sở lý thuyết và kết quả CPU. Chưa có thực nghiệm GPU; không dùng fixture thay số đo model.
+
+## 1. p̂=0,95, G=8 và gradient nhóm zero-std
+
+`0,95^8 + 0,05^8 = 0,6634204313281248`, khoảng **66,3420%** (tính bằng `rlvr.data.zero_std_prob`). Khi mọi reward trong nhóm bằng nhau, trừ mean cho advantage bằng 0; beta=0 nên không có gradient từ policy objective hay KL của nhóm này. Đây không có nghĩa tổng gradient batch bằng 0 khi batch còn nhóm khác có tín hiệu.
+
+Giả định các mẫu Bernoulli độc lập và cùng p; format/length penalty có thể làm reward khác nhau ngay cả khi cùng correctness. Chưa có log GPU để đối chiếu `frac_reward_zero_std`. Calibration 240 ID/profile cho dự đoán GRPO 42,2746%, DAPO 2,7722% (`results/calibration.json`), không phải số đo train.
+
+## 2. Cải thiện format hay tính toán?
+
+**CHƯA ĐO** vì chưa có completion dev thật. Cần báo đồng thời format rate, accuracy tổng và `P(đúng | đạt C1) = số completion C1 đúng / số completion parse được C1`. Nếu mẫu số bằng 0, báo không xác định, không gán 0 để ngầm so sánh. Dùng cùng tập mẫu thường cho các checkpoint; greedy nên có bảng riêng, và công bố rõ có loại truncated khỏi tập điều kiện hay không. Đề xuất định nghĩa chính: format là parse được C1, correctness vẫn có cờ truncated.
+
+Nếu chỉ format tăng nhưng accuracy có điều kiện giữ nguyên thì bằng chứng nghiêng về cải thiện hợp đồng đầu ra. Nếu accuracy có điều kiện tăng, có thêm bằng chứng tính đúng hơn; vẫn cần xem các ID tương ứng vì tập completion được điều kiện hóa đã thay đổi. Test bank 20/20 positive chỉ chứng minh hành vi verifier trên bank, không chứng minh chất lượng model.
+
+## 3. Vì sao pass@1 và pass@4 có thể xếp hạng khác?
+
+Hai metric thưởng hai tính chất khác nhau: độ tin cậy mỗi lần và cơ hội có ít nhất một lời giải đúng khi thử nhiều lần. Với n=4, model A có hai bài c=[4,0] cho pass@1=0,5 và pass@4=0,5; B có c=[1,1] cho pass@1=0,25 nhưng pass@4=1. Ví dụ này là phép tính minh họa, không phải kết quả model. Greedy không nằm trong bốn mẫu dùng cho estimator.
+
+Entropy cao có thể giúp đa dạng lời giải và pass@4, nhưng không bảo đảm tăng correctness; entropy quá thấp có thể lặp lỗi. Cần xem entropy cùng phân bố số đúng theo bài. Bảng checkpoint thật và entropy: **CHƯA ĐO**.
+
+## 4. CI, sai số chuẩn và cỡ mẫu
+
+CI 95% DAPO−GRPO thật có chứa 0 hay không: **CHƯA ĐO**. Nếu CI chứa 0, dữ liệu chưa đủ tách hai checkpoint ở mức CI đã chọn; không chứng minh hai model tương đương.
+
+Với **200 bài độc lập**, accuracy Bernoulli p≈0,5 có `SE=sqrt(p(1−p)/200)≈0,03536` (3,54 điểm phần trăm); nửa độ rộng CI chuẩn 95% khoảng 6,93 điểm phần trăm. Với hai accuracy độc lập, mỗi model 200 bài và cùng p≈0,5, SE chênh lệch khoảng 0,05. So sánh paired phải dùng `D_i=score_A(i)−score_B(i)`, `SE=sd(D)/sqrt(200)`; tương quan dương thường giảm phương sai. pass@1 dựa bốn completion là score trong [0,1] theo bài, không nhất thiết Bernoulli.
+
+Để nửa độ rộng CI 95% của một tỷ lệ khoảng **0,03**, xấp xỉ bảo thủ `n≈1,96²×0,25/0,03²≈1068` bài độc lập. Điều đó khác với power phát hiện uplift 3 điểm phần trăm. Với paired delta và mục tiêu power 80%, alpha hai phía 5%, công thức gần đúng `n≈(1,96+0,84)²×Var(D)/0,03²`; dùng giả định minh họa Var(D)=0,5 thì cần khoảng **4356 bài**. Cần ước lượng Var(D) từ dev/pilot, không dùng held-out để điều chỉnh threshold. Phân tầng theo họ, phụ thuộc giữa bài, kiểm nhiều checkpoint và seed train đều ảnh hưởng độ tin cậy/cỡ mẫu.
+
+## 5. Nhiều yếu tố cùng đổi thì kết luận đến đâu?
+
+Chỉ có thể kết luận về gói DAPO so với gói GRPO dưới cùng protocol. Không thể gán hiệu quả cho clipping khi đồng thời thay offline sampling, loss normalization, truncation mask, overlong reward và online Dynamic Sampling.
+
+Đối chứng kế tiếp trên **dev**: cùng seed, dữ liệu và decode của GRPO, chỉ tăng epsilon_high từ 0,2 lên 0,28 (`configs/ablation/clip_higher.yaml`); các yếu tố còn lại giữ nguyên. Tiếp theo mới thử token loss, penalty và sampling từng yếu tố, tốt hơn nữa là nhiều seed và kiểm tương tác. Theo dõi cả số nhóm bỏ/bù, token sinh, thời gian GPU và correctness để so công bằng chi phí.
+
+## 6. Dấu hiệu train bằng verifier yếu bị khai thác
+
+Báo động khi reward train/weak pass tăng trong khi strict pass đứng yên hoặc giảm, FPR tăng, inflation weak−strict tăng, format C1 giảm, completion chứa nhãn lặp/footer/số thừa, hoặc model tối ưu độ dài mà không tính đúng hơn. Entropy giảm và zero-std tăng có thể là dấu phụ trợ nhưng không tự chứng minh hacking.
+
+Trên bank, weak FPR 25/40=62,5% và strict FPR 0/40=0% (`data/hack_bank.jsonl`, `rlvr.hacking.false_positive_rates`). Reward train chỉ đo khả năng tối ưu tín hiệu được cung cấp; verifier có lỗ hổng thì tối ưu reward càng tốt có thể càng sai mục tiêu. Phải chấm cùng raw completion bằng strict verifier và đọc các ca bất đồng. Chưa train S1 nên chưa có bằng chứng model đã học khai thác thực sự.
+
+## 7. Khi nào dùng RLVR, SFT, DPO?
+
+- **RLVR**: bài có kiểm chứng tự động đáng tin, như tồn kho số nguyên với dữ liệu chuẩn, unit test cho code hay bài toán có đáp số. Tín hiệu là đúng/sai, hợp đồng output, giới hạn độ dài; cần chống reward hacking và tránh nhóm toàn cùng reward.
+- **SFT**: có lời giải/mẫu trả lời chất lượng; phù hợp học quy trình chuẩn hoặc format từ cặp input−output do chuyên gia kiểm. Tín hiệu là target token. Có thể dùng SFT trước để model tạo được lời giải hợp lệ rồi mới RLVR.
+- **DPO**: chất lượng khó quy thành đáp án tự động, nhưng người dùng/chuyên gia so được hai câu trả lời, như độ rõ ràng của hướng dẫn hoặc cách viết báo cáo. Tín hiệu là cặp chosen/rejected trên cùng prompt; cần quản lý thiên lệch annotator và dữ liệu preference.
+
+Căn cứ chọn là chất lượng tín hiệu thu được và cách kiểm định ngoài tập train. Tồn kho thật còn cần xác minh dữ liệu nguồn, quyền truy cập và ràng buộc nghiệp vụ; đúng phép tính chưa đủ để xác nhận đúng toàn bộ quy trình.
+
+## Khai báo AI
+
+Đã dùng **OpenAI Codex** để đọc đề/quy định, triển khai toàn bộ các hàm CP1–CP5 còn thiếu, thêm regression test và hai bonus S3/S4, chạy kiểm thử/chấm công khai, soạn báo cáo, phản tư và bản sao notebook Colab. Đây là phần trợ giúp viết code và nội dung trực tiếp, không chỉ giải thích tài liệu. Kiểm lại bằng test công khai, test bổ sung, hash frozen, dữ liệu calibration sinh từ seed 22 và các lệnh trong `submission/VALIDATION.md`. Chưa chạy model trên GPU, chưa xác nhận kiến thức cá nhân của học viên; học viên cần đọc, hiểu và tự giải thích mọi phần trước khi nộp. Không tạo số liệu huấn luyện hay completion giả.
