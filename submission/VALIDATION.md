@@ -14,3 +14,5 @@ Ngày làm việc: 08/12/2026 (GMT+7, theo ngày của phiên người dùng).
 - Frozen không có vi phạm. Năm threshold đã khóa không được chỉnh sau khi chạy held-out.
 
 Để tái kiểm tra, dùng các lệnh trong `submission/COLAB_GUIDE.md`. Nếu thư mục Temp bị chặn, đặt TEMP/TMP vào `.work/tmp` như hướng dẫn; không sửa test hoặc hạ tầng frozen.
+
+Bộ chấm công khai sau nhập run và khóa protocol: **71/81 điểm Auto**, không có rule violation (`results/score_public.json`). R4.2 trace đã đạt; R5.3, R5.4, R6.1 còn thiếu held-out (10 điểm Auto). Chưa phải tổng điểm lab; Manual và bonus do giảng viên chấm.

@@ -111,3 +111,5 @@ Cách vá verifier yếu: thay việc lấy số cuối bằng parser C1 đã ki
 - `submission/stretch/test_bonus.py`: **23 test passed** khi chạy riêng. S1 và S2 chưa thực hiện; run GPU hiện tại chỉ có hai cấu hình chính, chưa có run weak-verifier hoặc ablation.
 
 Trước commit khóa protocol, đã chuẩn hóa LF cho các tệp editable được hash để byte trên Windows khớp Git/Colab; không đổi logic verifier/reward đã train. Chưa có completion held-out khi thực hiện bước này.
+
+Bộ chấm công khai sau nhập run và khóa protocol: **71/81 điểm Auto**, không có rule violation (`results/score_public.json`). R4.2 trace đã đạt; R5.3, R5.4, R6.1 còn thiếu held-out (10 điểm Auto). Chưa phải tổng điểm lab; Manual và bonus do giảng viên chấm.
