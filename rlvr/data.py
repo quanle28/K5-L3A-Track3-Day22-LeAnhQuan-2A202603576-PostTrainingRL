@@ -23,7 +23,53 @@ def expr_fingerprint(expr: str) -> str:
     #                   nếu op là + hoặc *: sắp (left, right) theo thứ tự từ điển
     #                   trả "(" + left + op + right + ")"
     # 4. return canonical(gốc)
-    raise NotImplementedError("TODO CP1: expr_fingerprint")
+    import re
+    if not isinstance(expr, str):
+        raise TypeError("expr must be str")
+    matches = list(re.finditer(r"[0-9]+|[()+*\-]|\S", expr))
+    tokens = [match.group() for match in matches]
+    pos = 0
+    def atom():
+        nonlocal pos
+        if pos >= len(tokens):
+            raise ValueError("Missing operand")
+        token = tokens[pos]; pos += 1
+        if token == '(':
+            value = expression()
+            if pos >= len(tokens) or tokens[pos] != ')':
+                raise ValueError("Missing closing parenthesis")
+            pos += 1
+            return value
+        if token == '-':
+            if (pos >= len(tokens) or not re.fullmatch(r'[0-9]+', tokens[pos])
+                    or matches[pos - 1].end() != matches[pos].start()):
+                raise ValueError("Unary minus requires literal")
+            token += tokens[pos]; pos += 1
+        if not re.fullmatch(r'-?[0-9]+', token):
+            raise ValueError("Invalid literal")
+        return str(int(token))
+    def combine(left, op, right):
+        if op in ('+', '*'):
+            left, right = sorted((left, right))
+        return '(' + left + op + right + ')'
+    def product():
+        nonlocal pos
+        left = atom()
+        while pos < len(tokens) and tokens[pos] == '*':
+            pos += 1
+            left = combine(left, '*', atom())
+        return left
+    def expression():
+        nonlocal pos
+        left = product()
+        while pos < len(tokens) and tokens[pos] in ('+', '-'):
+            op = tokens[pos]; pos += 1
+            left = combine(left, op, product())
+        return left
+    result = expression()
+    if pos != len(tokens):
+        raise ValueError("Trailing tokens")
+    return result
 
 
 def build_splits(rows: list[dict], heldout_families: tuple[str, ...]) -> dict[str, list[dict]]:
@@ -49,7 +95,31 @@ def build_splits(rows: list[dict], heldout_families: tuple[str, ...]) -> dict[st
     # 4. split = "heldout" nếu family thuộc heldout_families, ngược lại dùng split
     #    gốc (phải là train_pool hoặc dev).
     # 5. return {"train_pool": [...], "dev": [...], "heldout": [...]}
-    raise NotImplementedError("TODO CP1: build_splits")
+    import json
+    from rlvr.prompting import prompt_hash
+    if not isinstance(rows, list):
+        raise ValueError("rows must be list")
+    validated = []
+    for row in rows:
+        if not isinstance(row, dict) or any(not isinstance(row.get(k), str) or not row[k] for k in ('id', 'family', 'expr')):
+            raise ValueError("Invalid task")
+        prompt = row.get('prompt')
+        if not isinstance(prompt, list) or any(not isinstance(m, dict) or not isinstance(m.get('role'), str) or not isinstance(m.get('content'), str) for m in prompt):
+            raise ValueError("Invalid prompt")
+        split = row.get('split')
+        if split not in ('train_pool', 'dev', 'heldout') or (row['family'] not in heldout_families and split == 'heldout'):
+            raise ValueError("Invalid split")
+        validated.append((row, expr_fingerprint(row['expr']), prompt_hash(prompt)))
+    priority = {'heldout': 0, 'dev': 1, 'train_pool': 2}
+    validated.sort(key=lambda item: (item[0]['id'], priority['heldout' if item[0]['family'] in heldout_families else item[0]['split']], json.dumps(item[0], ensure_ascii=False, sort_keys=True)))
+    result = {key: [] for key in ('train_pool', 'dev', 'heldout')}
+    seen_ids, seen_expr, seen_prompt = set(), set(), set()
+    for row, fp, ph in validated:
+        if row['id'] in seen_ids or fp in seen_expr or ph in seen_prompt:
+            continue
+        seen_ids.add(row['id']); seen_expr.add(fp); seen_prompt.add(ph)
+        result['heldout' if row['family'] in heldout_families else row['split']].append(row.copy())
+    return result
 
 
 def zero_std_prob(p: float, G: int) -> float:
@@ -63,7 +133,10 @@ def zero_std_prob(p: float, G: int) -> float:
     # Pseudo-code
     # 1. Kiểm tra miền của p và G -> ValueError.
     # 2. return P(cả G mẫu đúng) + P(cả G mẫu sai)
-    raise NotImplementedError("TODO CP1: zero_std_prob")
+    import math
+    if type(p) not in (int, float) or not math.isfinite(p) or not 0 <= p <= 1 or type(G) is not int or G < 1:
+        raise ValueError("Invalid p or G")
+    return float(p ** G + (1 - p) ** G)
 
 
 def select_training_ids(passrates: list[dict], n: int = 240, lo: int = 1, hi: int = 7,
@@ -89,7 +162,22 @@ def select_training_ids(passrates: list[dict], n: int = 240, lo: int = 1, hi: in
     # 3. Nếu per_family=False: lấy n id đầu của eligible.
     # 4. Ngược lại: gom eligible theo family; mỗi vòng duyệt family theo tên,
     #    lấy id kế tiếp của family đó (bỏ family đã hết), đến khi đủ n.
-    raise NotImplementedError("TODO CP1: select_training_ids")
+    if any(type(x) is not int for x in (n, lo, hi)) or n < 0 or not 0 <= lo <= hi <= 8 or type(per_family) is not bool:
+        raise ValueError("Invalid selection parameters")
+    _validate_passrates(passrates)
+    eligible = sorted((r for r in passrates if lo <= r['c'] <= hi), key=lambda r: (abs(r['c'] - 4), r['id']))
+    if len(eligible) < n:
+        raise ValueError("Insufficient eligible tasks")
+    if not per_family:
+        return [r['id'] for r in eligible[:n]]
+    from collections import deque
+    families = {f: deque(r['id'] for r in eligible if r['family'] == f) for f in sorted({r['family'] for r in eligible})}
+    selected = []
+    while len(selected) < n:
+        for queue in families.values():
+            if queue and len(selected) < n:
+                selected.append(queue.popleft())
+    return selected
 
 
 def predict_zero_std(passrates: list[dict], ids: list[str], G: int = 8) -> float:
@@ -105,4 +193,23 @@ def predict_zero_std(passrates: list[dict], ids: list[str], G: int = 8) -> float
     # 1. Tạo dict id -> c, kiểm id thiếu hoặc lặp -> ValueError.
     # 2. Với mỗi id trong ids: p = c / 8, tính zero_std_prob(p, G).
     # 3. return trung bình (ids rỗng -> 0.0)
-    raise NotImplementedError("TODO CP1: predict_zero_std")
+    _validate_passrates(passrates)
+    zero_std_prob(0.5, G)
+    lookup = {r['id']: r['c'] for r in passrates}
+    if not isinstance(ids, list) or any(not isinstance(i, str) or i not in lookup for i in ids) or len(set(ids)) != len(ids):
+        raise ValueError("Invalid requested IDs")
+    return sum(zero_std_prob(lookup[i] / 8, G) for i in ids) / len(ids) if ids else 0.0
+
+
+def _validate_passrates(rows):
+    if not isinstance(rows, list):
+        raise ValueError("Expected list")
+    seen = set()
+    for r in rows:
+        if (not isinstance(r, dict) or any(not isinstance(r.get(k), str) or not r[k] for k in ('id', 'family'))
+                or type(r.get('c')) is not int or not 0 <= r['c'] <= 8
+                or ('n' in r and (type(r['n']) is not int or r['n'] != 8))):
+            raise ValueError("Invalid calibration row")
+        if r['id'] in seen:
+            raise ValueError("Duplicate ID")
+        seen.add(r['id'])
