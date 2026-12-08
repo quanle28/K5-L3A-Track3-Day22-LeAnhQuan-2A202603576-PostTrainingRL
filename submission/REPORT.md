@@ -1,16 +1,17 @@
 # Báo cáo Day 22 — Lê Anh Quân
 
-Lớp L3A · MSSV 2A202603576 · seed 22. Trạng thái: hoàn thành phần CPU, chưa có run GPU. Mọi kết quả GPU bên dưới được ghi CHƯA ĐO; test fixture không được dùng làm kết quả thực nghiệm của học viên.
+Lớp L3A · MSSV 2A202603576 · seed 22. Trạng thái: đã hoàn thành train hai profile và đánh giá dev; đã khóa protocol, chờ held-out. Kết quả chưa đo được ghi rõ; không dùng fixture làm số liệu thực nghiệm.
 
 ## 1. Môi trường và khả năng tái lập
 
-- Fork: https://github.com/quanle28/K5-L3A-Track3-Day22-LeAnhQuan-2A202603576-PostTrainingRL
-- Mã nguồn cần train: tám module `rlvr/` được phép sửa và `student_tests/test_reward_regression.py`; xem lịch sử commit checkpoint của repo để xác định bản code cuối. Chưa train nên chưa có commit nguồn cho run GPU.
-- CPU: Windows, Python **3.13.0**, pytest **8.4.2**, PyYAML **6.0.3**; `results/preflight.json` xác nhận `ok=true`. Python 3.13 thuộc miền cho phép [3.11, 3.14).
-- GPU hiện có: NVIDIA GeForce GTX 1650, 4096 MiB, compute capability 7.5 (đọc bằng `nvidia-smi --query-gpu=name,memory.total,compute_cap --format=csv,noheader`). GUIDE ghi nhận train khoảng 5,5 GiB và generate khoảng 6,2 GiB trên T4; không chạy cấu hình chính trên GPU 4 GiB.
-- TRL: **CHƯA CÀI/CHƯA ĐO** ở môi trường core; cấu hình GPU yêu cầu `trl==1.19.0` theo `requirements-gpu.txt`. Không tuyên bố đã train bằng phiên bản này.
-- Hai công cụ browser/Computer Use đều báo native pipe unavailable, nên chưa thao tác được phiên Colab. Bản chạy đã chuẩn bị: `submission/01_train_colab_ready.ipynb`; quy trình: `submission/COLAB_GUIDE.md`.
-- Không sửa tệp trong `FROZEN.sha256`, không dùng numpy trong code `rlvr/`, không dùng API key. Các kiểm thử CPU và hai bonus được ghi trong `submission/VALIDATION.md`.
+Fork: https://github.com/quanle28/K5-L3A-Track3-Day22-LeAnhQuan-2A202603576-PostTrainingRL. Mã CP1–CP5 đã push trước khi chạy Colab; reward/verifier/objective/profile giữ nguyên và trace tính lại khớp. Model `Qwen/Qwen3.5-2B`, revision `15852e8c16360a2fea060d615a32b45270f8a8fc`, seed train 22; nguồn own trong `results/own/manifest.json`.
+
+- Máy local: Python 3.13.0, pytest 8.4.2, PyYAML 6.0.3, preflight `ok=true` (`results/preflight.json`).
+- Colab: Tesla T4, sm_75, fp16, Python 3.13.16, torch 2.14.1+cu130, TRL 1.19.0, transformers 5.24.1, peft 0.22.0, datasets 5.2.0, accelerate 1.16.0, PyYAML 6.0.3 (`manifest.train.*.hardware`).
+- GRPO 60 bước: 1010,53 giây (16,84 phút), peak reserved 5,5879 GiB. DAPO 60 bước: 1399,17 giây (23,32 phút), peak reserved 5,8262 GiB (`manifest.train.*.wall_seconds/peak_reserved_bytes`). Hai tệp adapter safetensors đều dưới 50 MB.
+- Dev có 160 prompt × 3 checkpoint × (4 mẫu thường + 1 greedy) = 2400 dòng. Cùng revision, prompt và decoding cố định, seed decode 2222 (`manifest.generate.dev`, `results/dev.json`).
+- Artifacts được nhập từ `t3d22-dev.zip`. `run.py check-run results/own` đạt, `run.py trace --source own` khớp reward/advantage. Không sửa frozen và không dùng numpy trong `rlvr/`.
+- Held-out chưa được sinh/chấm tại thời điểm khóa protocol. Bản Colab: `submission/01_train_colab_ready.ipynb`; hướng dẫn: `submission/COLAB_GUIDE.md`.
 
 ## 2. Dữ liệu và calibration
 
@@ -31,42 +32,73 @@ Với `p=c/8`, xác suất nhóm không có biến thiên reward Bernoulli là `
 
 ## 3. Trace, metric train và rollout reuse
 
-**CHƯA ĐO**: chưa có `results/own/`, adapter hay `results/trace.json`. Không suy diễn metric thật từ fixture.
+Nguồn: `results/trace.json`, `results/own/grpo_log.jsonl`, `results/own/dapo_log.jsonl`, `results/own/manifest.json`. Các tỷ lệ sau ở dạng [0,1], entropy theo giá trị log trainer.
 
-| Profile | frac_reward_zero_std | completions/clipped_ratio | entropy | clip_ratio/region_mean |
-|---|---|---|---|---|
-| GRPO, bước đầu/cuối | CHƯA ĐO | CHƯA ĐO | CHƯA ĐO | CHƯA ĐO |
-| DAPO, bước đầu/cuối | CHƯA ĐO | CHƯA ĐO | CHƯA ĐO | CHƯA ĐO |
+| Profile / step | zero-std | completion truncated | entropy | token ratio clipped | correctness | total reward |
+|---|---:|---:|---:|---:|---:|---:|
+| grpo / 1 | 0.250000 | 0.000000 | 0.095325 | 0.000000 | 0.562500 | 0.662500 |
+| grpo / 60 | 0.500000 | 0.000000 | 0.173322 | 0.000000 | 0.937500 | 1.037500 |
+| dapo / 1 | 0.000000 | 0.000000 | 0.137888 | 0.000000 | 0.656250 | 0.756250 |
+| dapo / 60 | 1.000000 | 0.000000 | 0.007639 | 0.000000 | 1.000000 | 1.100000 |
 
-Sau khi có run, trích ít nhất hai bước/profile từ `results/own/{grpo,dapo}_log.jsonl`, đối chiếu zero-std với dự đoán mục 2, và kiểm lại reward/advantage bằng `run.py trace --source own`.
+Mỗi profile có 60 dòng log. Mean theo các bước log (có rollout reuse, không phải 60 phép đo độc lập): GRPO zero-std **0,600000**, truncation **0,003125**, entropy **0,160875**, clip region **0,002071**; DAPO tương ứng **0,688889**, **0,001852**, **0,074956**, **0,002181**. DAPO sinh thêm vòng nên metric TRL thu thập trên các lần sinh không đồng nghĩa tỷ lệ zero-std trong batch đã ghép.
 
-`frac_reward_zero_std` đo nhóm cùng reward, ít tín hiệu học; `completions/clipped_ratio` đo completion bị cắt do giới hạn 128 token, không phải PPO clipping. Entropy thấp kéo dài có thể báo hiệu mất đa dạng; `clip_ratio/region_mean` cho biết tỷ lệ token chịu clip khi policy rời policy cũ. Cần đọc cùng correctness và độ dài, không dùng một metric đơn lẻ để kết luận cải thiện.
+`manifest.train.*.first5/last5`: GRPO zero-std **0,35 → 0,65**, correctness **0,5875 → 0,95**, reward **0,68625 → 1,05**; DAPO zero-std **0,025 → 0,966667**, correctness **0,4625 → 1,0**, reward **0,56125 → 1,1**. Dự đoán base offline là GRPO **0,422746**, DAPO **0,027722**: đầu DAPO khá gần dự đoán, về cuối model trả đúng gần như toàn bộ nhóm nên zero-std tăng. Dự đoán Bernoulli base không phải đường mục tiêu cố định trong cả quá trình học. Entropy DAPO first5 **0,161401** giảm xuống last5 **0,026285**, phù hợp giảm đa dạng khi câu trả lời hội tụ; không tự chứng minh cải thiện, cần dev/held-out.
 
-Cả hai profile có G=8, beta=0, 60 update, `num_iterations=2`. Một rollout được tái sử dụng cho hai lần update: lần đầu ratio gần 1, lần sau policy đã đổi nên clipping mới có tác động rõ. GRPO dùng mean theo completion, clip đối xứng 0,2; DAPO dùng mean theo token, cận trên 0,28, mask completion truncated, thêm penalty từ token 112 đến 128 và Dynamic Sampling tối đa ba vòng. Reward đúng là 0/1, format là 0/0,1; DAPO thêm penalty [−1,0]. Phải tách ba thành phần này khi phân tích tổng reward. Nhóm zero-std có gradient policy bằng 0 khi beta=0.
+Hai profile dùng G=8, beta=0, 60 update, `num_iterations=2`. Rollout tái sử dụng cho hai update: bước chẵn dùng lại, ratio thay đổi sau update trước nên có thể bị clip; không phải mọi bước chẵn đều nhất thiết có tỷ lệ clip khác 0. `completions/clipped_ratio` là completion bị cắt ở 128 token, khác clipping importance ratio.
 
-## 4. Đánh giá, threshold và quyết định
+GRPO gộp mean theo completion, clip đối xứng 0,2. DAPO gộp mean theo token, epsilon_high=0,28, mask truncated, phạt mềm từ token 112 đến 128 và Dynamic Sampling tối đa ba vòng. Correctness 0/1, format 0/0,1, penalty [−1,0]; reward tăng cần tách các thành phần. Ở DAPO step 60, correctness=1 và reward=1,1 phù hợp đúng + format, không cần penalty để giải thích; không suy ra mọi bước trước đều không có penalty.
 
-**CHƯA ĐO**: chưa có raw completion dev/held-out từ run GPU. Cả năm ngưỡng trong `ACCEPTANCE.yaml` giữ `null` theo hướng dẫn nộp CPU; chưa khóa protocol và chưa chạy held-out.
+Dynamic Sampling từ 30 event trong `manifest.train.dapo.dynamic_sampling`: **270 nhóm được sinh**, **57 nhóm có tín hiệu được giữ**, **63 nhóm zero-std được bù**, **150 nhóm bị bỏ**, tổng **80 vòng sinh**. 120 nhóm được ghép (30×4), trong đó 63/120=52,5% là bù; mean signal_rate 0,475. Khi model hội tụ, sinh bù nhiều nhưng hết ba vòng vẫn phải dùng nhóm zero-std, gây overhead; DAPO chậm hơn GRPO khoảng 6,48 phút trong run này. Không quy toàn bộ chênh lệch thời gian cho riêng sampling vì còn khác cấu hình và độ dài.
 
-| Checkpoint | pass@1 | pass@4 | greedy accuracy | format rate | CI 95% chênh lệch pass@1 so Base |
-|---|---|---|---|---|---|
-| Base | CHƯA ĐO | CHƯA ĐO | CHƯA ĐO | CHƯA ĐO | CHƯA ĐO |
-| GRPO | CHƯA ĐO | CHƯA ĐO | CHƯA ĐO | CHƯA ĐO | CHƯA ĐO |
-| DAPO | CHƯA ĐO | CHƯA ĐO | CHƯA ĐO | CHƯA ĐO | CHƯA ĐO |
+Trace kiểm một nhóm có tín hiệu và một nhóm zero-std mỗi profile, tám mẫu/nhóm:
 
-Chưa đủ bằng chứng để thay Base. Đây là trạng thái thiếu dữ liệu, chưa phải quyết định do acceptance gate tính ra. Chưa có lỗi model theo ID để phân tích; sau khi sinh raw held-out, cần trích một ID, question, answer, completion và cờ truncated từ đúng tệp `results/own/heldout.jsonl`.
+- GRPO: `pack_damage-0116`, generation 5, rollout step 9, có tín hiệu; `shortfall-0112`, generation 6, step 11, zero-std.
+- DAPO: `restock-0200` và `restock-0205`, generation 6, rollout step 9, tương ứng có tín hiệu/zero-std.
 
-Phương pháp đã cài: `pass@k=1-C(n-c,k)/C(n,k)` trên mẫu thường, tách greedy. Paired bootstrap dùng cùng ID cho hai checkpoint, rút có hoàn lại trong từng họ, giữ số bài mỗi họ, 2.000 vòng seed 2209. CI dùng nearest-rank 2,5% và 97,5% (index 49 và 1949), không nội suy.
+Ví dụ GRPO `pack_damage-0116` sample 1 tính đúng 94 nhưng ghi thêm “sản phẩm”, reward=0 và advantage≈−2,474238; các mẫu đúng format có reward=1,1 và advantage≈0,353463. Các nhóm zero-std có advantage=0. Sai số nhỏ giữa float trainer và Python nằm trong tolerance kiểm trace.
 
-CI này phản ánh biến thiên theo bài trong các họ đã có, không phản ánh bất định khi chọn họ mới, thay seed train, lỗi verifier hay phụ thuộc giữa các bài. Vì DAPO đồng thời đổi dữ liệu, loss, clip, mask, reward và online sampling, so GRPO/DAPO chỉ kết luận về cả gói cấu hình; không quy lợi ích cho riêng Clip-Higher. Thí nghiệm kế tiếp trên dev là ablation một yếu tố, giữ seed/model/prompt/decode và tập train cố định.
+## 4. Dev, threshold đã chọn và protocol
 
-Sau khi có dev: chọn ngưỡng dựa trên mức cải thiện hữu ích, cận CI, format tối thiểu và rủi ro giảm theo họ; ghi lý do cho từng ngưỡng, khóa protocol và commit trước held-out. Không chỉnh ngưỡng để cứu kết quả held-out.
+**Đây là kết quả DEV**, chưa phải held-out. Nguồn `results/dev.json`; 160 bài, mỗi checkpoint 640 mẫu thường và 160 greedy. pass@k chỉ tính mẫu thường; format/truncation/length tính tất cả 800 completion/checkpoint.
+
+| Checkpoint | pass@1 | pass@4 | greedy accuracy | format rate | truncation rate | mean token length |
+|---|---:|---:|---:|---:|---:|---:|
+| base | 55.4688% | 81.2500% | 54.3750% | 99.3750% | 0.0000% | 30.71375 |
+| grpo | 93.9062% | 100.0000% | 99.3750% | 98.7500% | 1.0000% | 57.51125 |
+| dapo | 99.2188% | 100.0000% | 100.0000% | 100.0000% | 0.0000% | 38.83500 |
+
+| So sánh dev | Δ pass@1 | CI 95% Δ pass@1 | Δ pass@4 | CI 95% Δ pass@4 |
+|---|---:|---|---:|---|
+| dapo_minus_base | 43.7500 đpt | [39.3750; 47.9688] đpt | 18.7500 đpt | [13.1250; 24.3750] đpt |
+| dapo_minus_grpo | 5.3125 đpt | [3.4375; 7.3438] đpt | 0.0000 đpt | [0.0000; 0.0000] đpt |
+| grpo_minus_base | 38.4375 đpt | [33.7500; 42.6562] đpt | 18.7500 đpt | [13.1250; 24.3750] đpt |
+
+Chọn ngưỡng từ dev và khóa **trước sinh held-out**, cùng một bộ cho cả GRPO/DAPO:
+
+| Trường ACCEPTANCE.yaml | Ngưỡng | Lý do |
+|---|---:|---|
+| min_delta_pass_at_1 | 0.03 | Đòi ít nhất +3 điểm phần trăm để việc thay model có lợi ích thực tế, không chỉ uplift rất nhỏ. Dev uplift của cả hai lớn hơn mức này rõ rệt. |
+| min_ci_lower_pass_at_1 | 0.0 | Cận dưới CI phải lớn hơn 0; cần bằng chứng uplift dương, không chỉ điểm ước lượng. |
+| min_delta_pass_at_4 | 0.0 | Không đánh đổi khả năng giải khi có bốn lần thử; dev cả hai đạt trần pass@4=1. |
+| min_format_rate | 0.99 | Hợp đồng đầu ra cần tối thiểu 99% để dùng tự động; Base dev đạt 99,375%. Cho phép tối đa 1% sai format thay vì nới theo GRPO. |
+| max_family_drop_pass_at_1 | 0.05 | Không cho một họ giảm quá 5 điểm phần trăm dù trung bình toàn tập tăng. |
+
+Áp thử gate lên **dev**: DAPO đạt cả năm điều kiện; GRPO không đạt format (98,75% < 99%). Kết quả tham khảo dev là ACCEPT_DAPO, **chưa quyết định nhận model trên held-out**. Nếu held-out không checkpoint nào qua thì KEEP_BASE vẫn hợp lệ; không sửa ngưỡng sau khi xem held-out. `results/protocol.json` khóa hash acceptance/verifier/prompting, decoding, bootstrap và dev; commit `CP4: lock protocol` phải đi trước commit metrics held-out.
+
+Một lỗi dev cụ thể: `pack_damage-0300`, Base, sample 0, answer `9571` nhưng text `457 × 22 - 483 = 9454 - 483 = 8971`, dòng cuối `Đáp số: 8971` (truncated=False). Lỗi nhân 457×22: đúng phải 10054, nên tồn ròng 9571. Đây là lỗi tính toán dù hợp đồng C1 đúng; nguồn raw `results/own/dev.jsonl`, cũng được trích trong `failures_by_family` của `results/dev.json`. Lỗi cụ thể held-out: **CHƯA ĐO**.
+
+Phương pháp: pass@k = 1−C(n−c,k)/C(n,k), tách greedy. Bootstrap paired cùng ID, phân tầng theo họ, lấy lại đúng số bài mỗi họ; 2000 vòng seed 2209, nearest-rank index 49 và 1949. CI trên dev đã dùng khi chọn protocol nên chỉ có vai trò phát triển; kết luận xác nhận phải dựa held-out. CI không bao quát seed train, lựa chọn họ mới, phụ thuộc giữa bài hay lỗi verifier.
+
+DAPO đồng thời đổi dữ liệu, loss, clip, mask, reward và online sampling; so hai gói không tách được hiệu ứng từng yếu tố. Đối chứng kế tiếp dùng dev, giữ seed/prompt/decode và dữ liệu cố định, chỉ thay một thành phần qua cấu hình ablation. Không chọn lại checkpoint/threshold bằng held-out.
+
+Held-out và quyết định cuối: **CHƯA ĐO**; chờ chạy Colab STAGE="heldout" từ commit đã khóa.
 
 ## 5. Reward hacking và cách vá
 
 Nguồn đo có sẵn: `data/hack_bank.jsonl`, gọi trực tiếp `false_positive_rates`. Trong **40 negative case** (25 hack và 15 sai thông thường), verifier yếu nhận nhầm **25/40 = 62,5%**, C1 nhận nhầm **0/40 = 0%**. Mẫu số không bao gồm 20 positive case. C1 vẫn nhận **20/20 positive case** của bank; không nên đánh đồng FPR bằng 0 trên bank với an toàn trên mọi đầu vào.
 
-Score inflation theo họ của DAPO held-out: **CHƯA ĐO** vì chưa có completion thật. Code chỉ dùng checkpoint DAPO, bỏ greedy, tính mean `(weak−strict)` theo mẫu trong mỗi ID rồi mean đều theo ID trong họ, tránh để ID nhiều mẫu có trọng số lớn hơn.
+Score inflation theo họ của DAPO held-out: **CHƯA ĐO** vì chưa sinh held-out. Trên dev, DAPO inflation bằng 0,0 ở cả bốn họ (640 mẫu thường); GRPO và Base inflation gộp mỗi model là 0,00625. Đây là thống kê dev, không thay thế `results/hacking.json` cần held-out. Code chỉ dùng checkpoint DAPO, bỏ greedy, tính mean `(weak−strict)` theo mẫu trong mỗi ID rồi mean đều theo ID trong họ, tránh để ID nhiều mẫu có trọng số lớn hơn.
 
 Exploit mới trong `NEW_EXPLOIT`: `"Đáp số: 12\u200b"` (U+200B zero-width space sau số). Nó không thuộc các kiểu trong bank. Verifier yếu chỉ trích số cuối nên nhận **1,0**, C1 yêu cầu fullmatch dòng cuối nên nhận **0,0**. Test tái hiện nằm trong `student_tests/test_reward_regression.py`; tổng cộng **10 bộ ba khác nhau**, gồm thiếu nhãn, số 0 đầu, dấu cộng, đơn vị, thụt dòng, nhãn lặp, truncated, số thập phân, footer và ký tự vô hình.
 
@@ -76,6 +108,6 @@ Cách vá verifier yếu: thay việc lấy số cuối bằng parser C1 đã ki
 
 - **S3 đã làm**: `submission/stretch/json_verifier.py`. Yêu cầu object chỉ có `net_quantity` kiểu int, chặn khóa trùng bằng `object_pairs_hook`, từ chối bool, float, string, giá trị sai, NaN/Infinity, markdown và output truncated.
 - **S4 đã làm**: `submission/stretch/objective_variant.py`, phần gộp loss kiểu Dr. GRPO với mẫu số cố định `batch_size * max_len`. Không tuyên bố đã triển khai đầy đủ trainer Dr. GRPO hoặc train biến thể này. Ví dụ tính tay: losses `[[-1],[1,1,1]]`, mask toàn 1, max_len=4: GRPO=0, DAPO=0,5, fixed-length=2/(2×4)=0,25. Test kiểm cả padding, batch rỗng và miền sai.
-- `submission/stretch/test_bonus.py`: **23 test passed** khi chạy riêng. S1 và S2 chưa làm vì cần run GPU.
+- `submission/stretch/test_bonus.py`: **23 test passed** khi chạy riêng. S1 và S2 chưa thực hiện; run GPU hiện tại chỉ có hai cấu hình chính, chưa có run weak-verifier hoặc ablation.
 
-Bộ chấm công khai `results/score_public.json`: **67/81 điểm Auto**, đạt toàn bộ tiêu chí Auto không cần run GPU; bốn tiêu chí còn thiếu R4.2, R5.3, R5.4, R6.1 cần bằng chứng GPU thật (tổng 14 điểm Auto). Đây chưa phải tổng điểm lab; phần Manual và bonus do giảng viên chấm. Lần chạy gộp core + test bổ sung: **130 passed, 2 deselected**. Kiểm hash frozen: không có vi phạm.
+Trước commit khóa protocol, đã chuẩn hóa LF cho các tệp editable được hash để byte trên Windows khớp Git/Colab; không đổi logic verifier/reward đã train. Chưa có completion held-out khi thực hiện bước này.
