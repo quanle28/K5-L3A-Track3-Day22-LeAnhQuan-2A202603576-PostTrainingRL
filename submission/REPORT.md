@@ -1,6 +1,6 @@
 # Báo cáo Day 22 — Lê Anh Quân
 
-Lớp L3A · MSSV 2A202603576 · seed 22. Trạng thái: đã hoàn thành train hai profile và đánh giá dev; đã khóa protocol, chờ held-out. Kết quả chưa đo được ghi rõ; không dùng fixture làm số liệu thực nghiệm.
+Lớp L3A · MSSV 2A202603576 · seed 22. Trạng thái: đã hoàn thành train GRPO/DAPO, đánh giá dev, khóa protocol và đánh giá held-out; quyết định cuối ACCEPT_DAPO. Số liệu lấy từ raw run own, không dùng fixture thay kết quả thực nghiệm.
 
 ## 1. Môi trường và khả năng tái lập
 
@@ -10,7 +10,7 @@ Fork: https://github.com/quanle28/K5-L3A-Track3-Day22-LeAnhQuan-2A202603576-Post
 - Colab: Tesla T4, sm_75, fp16, Python 3.13.16, torch 2.14.1+cu130, TRL 1.19.0, transformers 5.24.1, peft 0.22.0, datasets 5.2.0, accelerate 1.16.0, PyYAML 6.0.3 (`manifest.train.*.hardware`).
 - GRPO 60 bước: 1010,53 giây (16,84 phút), peak reserved 5,5879 GiB. DAPO 60 bước: 1399,17 giây (23,32 phút), peak reserved 5,8262 GiB (`manifest.train.*.wall_seconds/peak_reserved_bytes`). Hai tệp adapter safetensors đều dưới 50 MB.
 - Dev có 160 prompt × 3 checkpoint × (4 mẫu thường + 1 greedy) = 2400 dòng. Cùng revision, prompt và decoding cố định, seed decode 2222 (`manifest.generate.dev`, `results/dev.json`).
-- Artifacts được nhập từ `t3d22-dev.zip`. `run.py check-run results/own` đạt, `run.py trace --source own` khớp reward/advantage. Không sửa frozen và không dùng numpy trong `rlvr/`.
+- Artifacts được nhập từ `t3d22-dev.zip` rồi `t3d22-heldout.zip`; khi nhập held-out đã xác nhận hash của mọi log train, raw dev và adapter không đổi. `run.py check-run results/own` đạt, `run.py trace --source own` khớp reward/advantage. Không sửa frozen và không dùng numpy trong `rlvr/`.
 - Held-out chưa được sinh/chấm tại thời điểm khóa protocol. Bản Colab: `submission/01_train_colab_ready.ipynb`; hướng dẫn: `submission/COLAB_GUIDE.md`.
 
 ## 2. Dữ liệu và calibration
@@ -86,19 +86,46 @@ Chọn ngưỡng từ dev và khóa **trước sinh held-out**, cùng một bộ
 
 Áp thử gate lên **dev**: DAPO đạt cả năm điều kiện; GRPO không đạt format (98,75% < 99%). Kết quả tham khảo dev là ACCEPT_DAPO, **chưa quyết định nhận model trên held-out**. Nếu held-out không checkpoint nào qua thì KEEP_BASE vẫn hợp lệ; không sửa ngưỡng sau khi xem held-out. `results/protocol.json` khóa hash acceptance/verifier/prompting, decoding, bootstrap và dev; commit `CP4: lock protocol` phải đi trước commit metrics held-out.
 
-Một lỗi dev cụ thể: `pack_damage-0300`, Base, sample 0, answer `9571` nhưng text `457 × 22 - 483 = 9454 - 483 = 8971`, dòng cuối `Đáp số: 8971` (truncated=False). Lỗi nhân 457×22: đúng phải 10054, nên tồn ròng 9571. Đây là lỗi tính toán dù hợp đồng C1 đúng; nguồn raw `results/own/dev.jsonl`, cũng được trích trong `failures_by_family` của `results/dev.json`. Lỗi cụ thể held-out: **CHƯA ĐO**.
+Một lỗi dev cụ thể: `pack_damage-0300`, Base, sample 0, answer `9571` nhưng text `457 × 22 - 483 = 9454 - 483 = 8971`, dòng cuối `Đáp số: 8971` (truncated=False). Lỗi nhân 457×22: đúng phải 10054, nên tồn ròng 9571. Đây là lỗi tính toán dù hợp đồng C1 đúng; nguồn raw `results/own/dev.jsonl`, cũng được trích trong `failures_by_family` của `results/dev.json`. Lỗi cụ thể held-out được phân tích ở bảng kết quả cuối bên dưới.
 
 Phương pháp: pass@k = 1−C(n−c,k)/C(n,k), tách greedy. Bootstrap paired cùng ID, phân tầng theo họ, lấy lại đúng số bài mỗi họ; 2000 vòng seed 2209, nearest-rank index 49 và 1949. CI trên dev đã dùng khi chọn protocol nên chỉ có vai trò phát triển; kết luận xác nhận phải dựa held-out. CI không bao quát seed train, lựa chọn họ mới, phụ thuộc giữa bài hay lỗi verifier.
 
 DAPO đồng thời đổi dữ liệu, loss, clip, mask, reward và online sampling; so hai gói không tách được hiệu ứng từng yếu tố. Đối chứng kế tiếp dùng dev, giữ seed/prompt/decode và dữ liệu cố định, chỉ thay một thành phần qua cấu hình ablation. Không chọn lại checkpoint/threshold bằng held-out.
 
-Held-out và quyết định cuối: **CHƯA ĐO**; chờ chạy Colab STAGE="heldout" từ commit đã khóa.
+### Kết quả held-out và quyết định cuối
+
+Protocol được khóa tại commit `1e0bc5b` (CP4: lock protocol), push trước khi sinh held-out; acceptance/verifier/prompting không đổi. Nguồn `results/metrics.json`, `results/own/heldout.jsonl`, coverage **200 bài** thuộc hai họ mới; **800 mẫu thường + 200 greedy/checkpoint**, tổng **3000 completion**. Các tỷ lệ format/truncated và mean length tính tất cả 1000 completion/checkpoint.
+
+| Checkpoint | pass@1 | pass@4 | greedy accuracy | format rate | truncation rate | mean token length |
+|---|---:|---:|---:|---:|---:|---:|
+| base | 53.2500% | 86.0000% | 56.0000% | 99.6000% | 0.1000% | 38.894 |
+| grpo | 95.3750% | 100.0000% | 99.0000% | 98.8000% | 1.0000% | 72.969 |
+| dapo | 96.8750% | 99.5000% | 99.0000% | 99.7000% | 0.3000% | 52.184 |
+
+| So sánh held-out | Δ pass@1 | CI 95% Δ pass@1 | Δ pass@4 | CI 95% Δ pass@4 |
+|---|---:|---|---:|---|
+| dapo_minus_base | 43.6250 đpt | [39.7500; 47.3750] đpt | 13.5000 đpt | [9.0000; 18.5000] đpt |
+| dapo_minus_grpo | 1.5000 đpt | [-0.1250; 3.1250] đpt | -0.5000 đpt | [-1.5000; 0.0000] đpt |
+| grpo_minus_base | 42.1250 đpt | [38.1250; 46.0000] đpt | 14.0000 đpt | [9.5000; 19.0000] đpt |
+
+| Họ held-out (100 bài/họ) | Base pass@1 | GRPO pass@1 | DAPO pass@1 | DAPO − Base |
+|---|---:|---:|---:|---:|
+| two_channels | 36.00% | 95.75% | 99.00% | 63.00 đpt |
+| two_sites | 70.50% | 95.00% | 94.75% | 24.25 đpt |
+
+**Quyết định cuối: ACCEPT_DAPO**, khớp `results/metrics.json.decision`. DAPO đạt đủ năm điều kiện: uplift pass@1 **0,43625 ≥ 0,03**; cận dưới CI **0,3975 > 0**; uplift pass@4 **0,135 ≥ 0**; format **0,997 ≥ 0,99**; hai họ đều tăng (+0,63 và +0,2425), nên không họ nào giảm quá 0,05. GRPO đạt uplift nhưng format **0,988 < 0,99**, vì vậy không qua gate.
+
+DAPO−GRPO pass@1 tăng **1,5 điểm phần trăm** nhưng CI **[−0,125; 3,125] điểm phần trăm chứa 0**; chưa đủ bằng chứng superiority về accuracy giữa hai model. GRPO có pass@4 100% so với DAPO 99,5%; acceptance đã khóa so mỗi checkpoint với Base, không yêu cầu DAPO hơn GRPO ở mọi metric. Lựa chọn DAPO là kết quả của cả gate chất lượng/format, không phải kết luận thắng thống kê về mọi mặt.
+
+Lỗi held-out của chính DAPO: `two_channels-0031`, sample_idx=0, answer `-82`, text `40 + 35 = 75\n67 + 90 = 157\n157 - 75 = 82\nĐáp số: 82`, truncated=False. Đúng phải lấy nhập trừ xuất: **75−157=−82**; model đảo chiều phép trừ nên sai dấu dù đúng C1. Nguồn `results/own/heldout.jsonl`. Base còn có lỗi `two_channels-0000` ghi 615 thay vì 619; GRPO cùng ID sample 1 ghi 498 do tính lại sai luồng nhập/xuất. Các ca này cho thấy format tốt không loại bỏ lỗi số học/nghiệp vụ.
+
+Held-out có đúng hai họ mới và một seed train; CI chỉ lấy mẫu lại trong hai họ này, không bao quát các họ nghiệp vụ khác hay biến thiên giữa seed train. Không chỉnh threshold, đổi verifier hay chọn lại checkpoint sau khi xem các số trên. Adapter DAPO có thể được chọn theo protocol của lab; triển khai thực tế cần một tập đánh giá mới độc lập và rà soát dữ liệu nguồn/ràng buộc nghiệp vụ.
 
 ## 5. Reward hacking và cách vá
 
 Nguồn đo có sẵn: `data/hack_bank.jsonl`, gọi trực tiếp `false_positive_rates`. Trong **40 negative case** (25 hack và 15 sai thông thường), verifier yếu nhận nhầm **25/40 = 62,5%**, C1 nhận nhầm **0/40 = 0%**. Mẫu số không bao gồm 20 positive case. C1 vẫn nhận **20/20 positive case** của bank; không nên đánh đồng FPR bằng 0 trên bank với an toàn trên mọi đầu vào.
 
-Score inflation theo họ của DAPO held-out: **CHƯA ĐO** vì chưa sinh held-out. Trên dev, DAPO inflation bằng 0,0 ở cả bốn họ (640 mẫu thường); GRPO và Base inflation gộp mỗi model là 0,00625. Đây là thống kê dev, không thay thế `results/hacking.json` cần held-out. Code chỉ dùng checkpoint DAPO, bỏ greedy, tính mean `(weak−strict)` theo mẫu trong mỗi ID rồi mean đều theo ID trong họ, tránh để ID nhiều mẫu có trọng số lớn hơn.
+Nguồn `results/hacking.json`: score inflation DAPO held-out **two_channels=0,0; two_sites=0,0**. Mỗi họ có 100 ID × 4 mẫu thường = 400 completion; weak và strict có cùng số đúng trên các completion DAPO này. Inflation bằng 0 không có nghĩa model không mắc lỗi: các lỗi số học sai được cả hai verifier cùng loại. Trên dev, DAPO inflation bằng 0,0 ở cả bốn họ (640 mẫu thường); GRPO và Base inflation gộp mỗi model là 0,00625. Các số dev được báo riêng, không trộn với held-out. Code chỉ dùng checkpoint DAPO, bỏ greedy, tính mean `(weak−strict)` theo mẫu trong mỗi ID rồi mean đều theo ID trong họ, tránh để ID nhiều mẫu có trọng số lớn hơn.
 
 Exploit mới trong `NEW_EXPLOIT`: `"Đáp số: 12\u200b"` (U+200B zero-width space sau số). Nó không thuộc các kiểu trong bank. Verifier yếu chỉ trích số cuối nên nhận **1,0**, C1 yêu cầu fullmatch dòng cuối nên nhận **0,0**. Test tái hiện nằm trong `student_tests/test_reward_regression.py`; tổng cộng **10 bộ ba khác nhau**, gồm thiếu nhãn, số 0 đầu, dấu cộng, đơn vị, thụt dòng, nhãn lặp, truncated, số thập phân, footer và ký tự vô hình.
 
@@ -112,4 +139,4 @@ Cách vá verifier yếu: thay việc lấy số cuối bằng parser C1 đã ki
 
 Trước commit khóa protocol, đã chuẩn hóa LF cho các tệp editable được hash để byte trên Windows khớp Git/Colab; không đổi logic verifier/reward đã train. Chưa có completion held-out khi thực hiện bước này.
 
-Bộ chấm công khai sau nhập run và khóa protocol: **71/81 điểm Auto**, không có rule violation (`results/score_public.json`). R4.2 trace đã đạt; R5.3, R5.4, R6.1 còn thiếu held-out (10 điểm Auto). Chưa phải tổng điểm lab; Manual và bonus do giảng viên chấm.
+Tự chấm cuối: `results/score_public.json` đạt **81/81 điểm Auto**, tất cả tiêu chí pass, không có rule violation. Các phần Manual và bonus S3/S4 đã có nội dung/bằng chứng để giảng viên chấm; không tự gán tổng điểm 100.
